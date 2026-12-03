@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Saint Mary’s University Bayombong</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<section id="auth">
+
+<div class="card">
+<h1>Saint Mary’s University Bayombong</h1>
+<p class="sub" id="sub">Student portal</p>
+
+<!-- LOGIN -->
+<div id="v-login">
+<label for="l-name">Student Name:</label><input id="l-name" type="text" placeholder="Enter Your Name" autocomplete="username" maxlength="60">
+<label for="l-father">Father Name:</label><input id="l-father" type="text" placeholder="Enter Your Father Name" maxlength="60">
+<label for="l-pass">Password</label>
+<div class="in"><input id="l-pass" type="password" placeholder="Enter Your Password" autocomplete="current-password" maxlength="128"><button type="button" class="eye" data-eye="l-pass">Show</button></div>
+<button class="btn" id="b-login">LOGIN</button>
+<div class="msg" id="m-login" role="alert"></div>
+<div class="links"><a data-go="register">Create Account?</a><a data-go="forgot">Forgot Password?</a></div>
+</div>
+
+<!-- REGISTER -->
+<div id="v-register" class="hide">
+<label for="r-name">Student Name:</label><input id="r-name" type="text" placeholder="Enter Your Name" maxlength="60">
+<label for="r-father">Father Name:</label><input id="r-father" type="text" placeholder="Enter Your Father Name" maxlength="60">
+<label for="r-pass">Create Password</label>
+<div class="in"><input id="r-pass" type="password" placeholder="Create a strong password" autocomplete="new-password" maxlength="128"><button type="button" class="eye" data-eye="r-pass">Show</button></div>
+<ul class="rules" id="rules">
+<li data-r="len"><i>✓</i>At least 12 characters</li>
+<li data-r="case"><i>✓</i>Mix of letter cases</li>
+<li data-r="sym"><i>✓</i>Unique symbols</li>
+<li data-r="num"><i>✓</i>Numbers</li></ul>
+<label for="r-pass2">Confirm Password</label><input id="r-pass2" type="password" placeholder="Re-enter your password" autocomplete="new-password" maxlength="128">
+<label for="r-phone" style="display:none">Phone</label>
+<div class="chk"><input type="checkbox" id="r-agree"><label for="r-agree" style="font-weight:400;margin:0">I have read and agree to the Acceptable Use Policy and the Data Privacy Act notice. My details are used only for portal access.</label></div>
+<button class="btn" id="b-reg">CREATE ACCOUNT</button>
+<div class="msg" id="m-reg" role="alert"></div>
+<div class="links"><a data-go="login">Back to Login</a></div>
+</div>
+
+<!-- OTP -->
+<div id="v-otp" class="hide">
+<label for="o-code">Enter the 6-digit verification code</label>
+<input id="o-code" class="otp" type="tel" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="••••••">
+<div class="demo" id="demo"></div>
+<button class="btn" id="b-otp">VERIFY</button>
+<div class="msg" id="m-otp" role="alert"></div>
+<div class="links"><a data-go="login">Cancel</a></div>
+</div>
+
+<!-- FORGOT -->
+<div id="v-forgot" class="hide">
+<p style="font-size:13.5px;line-height:1.5;margin:6px 0">For your protection, passwords can’t be reset online without identity checks. Visit the <b>Registrar’s Office</b> or the <b>IT Security Office</b> with a valid school ID to reset your password.</p>
+<div class="links"><a data-go="login">Back to Login</a></div>
+</div>
+</div>
+</section>
+
+<!-- DASHBOARD (display only) -->
+<section id="dash" class="hide">
+<aside><b>Saint Mary’s University Bayombong</b>
+<span class="act">Dashboard</span><span>My Subjects</span><span>Grades</span><span>Schedule</span><span>Enrollment</span><span>Announcements</span></aside>
+<main>
+<header class="top"><div><h2 id="d-hello">Welcome</h2><p id="d-meta"></p></div><button id="logout">Log Out</button></header>
+<div class="grid">
+<div class="tile"><small>Enrolled subjects</small><div>7</div></div>
+<div class="tile"><small>Units this term</small><div>21</div></div>
+<div class="tile"><small>Attendance</small><div>96%</div></div>
+<div class="tile"><small>Balance</small><div>₱0.00</div></div></div>
+<div class="wide"><h3>Announcements</h3><p>Enrollment for the next term opens soon.</p><p>Remember: never share your password or verification code with anyone.</p></div>
+<div class="wide"><h3>Session security</h3><p id="d-sess"></p></div>
+</main></section>
+
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: smub-login-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
+      - key: DATABASE_URL
+        fromDatabase:
+          name: smub-db
+          property: connectionString
+      - key: SMUB_SECRET_KEY
+        generateValue: true
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
+
+databases:
+  - name: smub-db
+    plan: free
+    databaseName: smub
+    user: smub_user
