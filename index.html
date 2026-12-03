@@ -75,6 +75,16 @@
 <div class="tile"><small>Balance</small><div>₱0.00</div></div></div>
 <div class="wide"><h3>Announcements</h3><p>Enrollment for the next term opens soon.</p><p>Remember: never share your password or verification code with anyone.</p></div>
 <div class="wide"><h3>Session security</h3><p id="d-sess"></p></div>
+<div id="admin-audit" class="wide hide">
+<div class="audit-header"><h3>Security Activity</h3><button id="b-audit-refresh" type="button">Refresh</button></div>
+<p id="audit-status" role="status">Recent security events are retained for 30 days.</p>
+<div class="audit-table-wrap">
+<table>
+<thead><tr><th>Time</th><th>Event</th><th>User ID</th><th>Account hash</th><th>IP hash</th></tr></thead>
+<tbody id="audit-rows"></tbody>
+</table>
+</div>
+</div>
 </main></section>
 
 <script src="js/app.js"></script>

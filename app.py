@@ -13,17 +13,20 @@ from pathlib import Path
 from flask import Flask, g, jsonify, request, send_from_directory, session
 import psycopg
 from psycopg.rows import dict_row
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 
 ROOT = Path(__file__).resolve().parent
 DATABASE_URL = os.environ.get("DATABASE_URL")
 DATABASE = Path(os.environ.get("SMUB_DATABASE", ROOT / "instance" / "smub.sqlite3"))
-ITERATIONS = 150_000
+LEGACY_ITERATIONS = 150_000
+ITERATIONS = 600_000
 MAX_FAILURES = 5
 IDLE_SECONDS = 5 * 60
 SESSION_SECONDS = 8 * 60 * 60
 OTP_SECONDS = 120
 PASSWORD_BYTES = 32
+AUDIT_RETENTION_SECONDS = 30 * 24 * 60 * 60
 
 
 class DatabaseConnection:
@@ -85,9 +88,9 @@ def password_checks(password):
     )
 
 
-def password_hash(password, salt):
+def password_hash(password, salt, iterations=ITERATIONS):
     return hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt, ITERATIONS, dklen=PASSWORD_BYTES
+        "sha256", password.encode("utf-8"), salt, iterations, dklen=PASSWORD_BYTES
     )
 
 
@@ -122,6 +125,9 @@ def initialize_db():
                 father_norm TEXT NOT NULL,
                 salt TEXT NOT NULL,
                 password_hash TEXT NOT NULL,
+                password_iterations INTEGER NOT NULL DEFAULT {ITERATIONS},
+                role TEXT NOT NULL DEFAULT 'student'
+                    CHECK (role IN ('student', 'admin')),
                 created_at {number_type} NOT NULL,
                 UNIQUE(name_norm, father_norm)
             );
@@ -147,7 +153,45 @@ def initialize_db():
                 expires_at {number_type} NOT NULL,
                 last_activity {number_type} NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS security_activity (
+                id {id_type} PRIMARY KEY,
+                created_at {number_type} NOT NULL,
+                event TEXT NOT NULL,
+                user_id {user_id_type},
+                account_hash TEXT,
+                ip_hash TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_security_activity_created_at
+                ON security_activity(created_at);
             """
+        )
+        if db.postgres:
+            columns = {
+                row["column_name"]
+                for row in db.execute(
+                    """
+                    SELECT column_name FROM information_schema.columns
+                    WHERE table_schema = current_schema() AND table_name = 'users'
+                    """
+                ).fetchall()
+            }
+        else:
+            columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(users)").fetchall()
+            }
+        if "password_iterations" not in columns:
+            db.execute(
+                "ALTER TABLE users ADD COLUMN password_iterations INTEGER "
+                f"NOT NULL DEFAULT {LEGACY_ITERATIONS}"
+            )
+        if "role" not in columns:
+            db.execute(
+                "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'student' "
+                "CHECK (role IN ('student', 'admin'))"
+            )
+        db.execute(
+            "DELETE FROM security_activity WHERE created_at < ?",
+            (time.time() - AUDIT_RETENTION_SECONDS,),
         )
 
 
@@ -179,11 +223,38 @@ def create_app():
         == "true",
         PERMANENT_SESSION_LIFETIME=timedelta(seconds=SESSION_SECONDS),
     )
+    application.wsgi_app = ProxyFix(application.wsgi_app, x_for=1, x_proto=1)
     initialize_db()
+
+    def keyed_hash(value):
+        key = application.secret_key
+        if isinstance(key, str):
+            key = key.encode("utf-8")
+        return hmac.new(key, value.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    def record_security_event(db, event, user_id=None, name=None, father=None):
+        now = time.time()
+        account_hash = None
+        if name is not None and father is not None:
+            account_hash = keyed_hash(normalize(name) + "\0" + normalize(father))
+        ip_hash = keyed_hash(request.remote_addr) if request.remote_addr else None
+        db.execute(
+            """
+            INSERT INTO security_activity
+                (created_at, event, user_id, account_hash, ip_hash)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (now, event, user_id, account_hash, ip_hash),
+        )
+        db.execute(
+            "DELETE FROM security_activity WHERE created_at < ?",
+            (now - AUDIT_RETENTION_SECONDS,),
+        )
 
     @application.before_request
     def load_active_session():
         g.user = None
+        g.user_id = None
         g.active_session_id = None
         g.session_expired = False
 
@@ -196,7 +267,7 @@ def create_app():
             active = db.execute(
                 """
                 SELECT s.id, s.signed_in_at, s.expires_at, s.last_activity,
-                       u.name, u.father
+                       u.id AS user_id, u.name, u.father, u.role
                 FROM active_sessions AS s
                 JOIN users AS u ON u.id = s.user_id
                 WHERE s.id = ?
@@ -208,11 +279,20 @@ def create_app():
                 return
             if active["expires_at"] <= now or now - active["last_activity"] >= IDLE_SECONDS:
                 db.execute("DELETE FROM active_sessions WHERE id = ?", (active_id,))
+                record_security_event(
+                    db, "session_expired", user_id=active["user_id"]
+                )
                 session.clear()
                 g.session_expired = True
                 return
 
-        g.user = {"name": active["name"], "father": active["father"]}
+        g.user = {
+            "id": active["user_id"],
+            "name": active["name"],
+            "father": active["father"],
+            "role": active["role"],
+        }
+        g.user_id = active["user_id"]
         g.active_session_id = active_id
         g.signed_in_at = active["signed_in_at"]
 
@@ -271,8 +351,9 @@ def create_app():
                 db.execute(
                     """
                     INSERT INTO users
-                        (name, father, name_norm, father_norm, salt, password_hash, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                        (name, father, name_norm, father_norm, salt, password_hash,
+                         password_iterations, role, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'student', ?)
                     """,
                     (
                         display_name,
@@ -281,10 +362,29 @@ def create_app():
                         normalize(father),
                         encoded_salt,
                         encoded_hash,
+                        ITERATIONS,
                         time.time(),
                     ),
                 )
+                user = db.execute(
+                    "SELECT id FROM users WHERE name_norm = ? AND father_norm = ?",
+                    (normalize(name), normalize(father)),
+                ).fetchone()
+                record_security_event(
+                    db,
+                    "account_registered",
+                    user_id=user["id"],
+                    name=name,
+                    father=father,
+                )
         except (sqlite3.IntegrityError, psycopg.IntegrityError):
+            with connect_db() as db:
+                record_security_event(
+                    db,
+                    "account_registration_duplicate",
+                    name=name,
+                    father=father,
+                )
             return jsonify(
                 message="Unable to create this account. Try logging in or contact the Registrar."
             ), 409
@@ -315,6 +415,9 @@ def create_app():
                 (name_norm, father_norm),
             ).fetchone()
             if lock and lock["locked_until"] > now:
+                record_security_event(
+                    db, "login_blocked", name=name, father=father
+                )
                 return jsonify(
                     message="Too many failed attempts.",
                     lockSeconds=max(1, int(lock["locked_until"] - now + 0.999)),
@@ -325,7 +428,10 @@ def create_app():
             ).fetchone()
 
         salt = base64.b64decode(user["salt"]) if user else secrets.token_bytes(16)
-        derived_hash = password_hash(password, salt)
+        hash_iterations = user["password_iterations"] if user else ITERATIONS
+        if not 1 <= hash_iterations <= ITERATIONS:
+            raise RuntimeError("Stored password hash iteration count is invalid.")
+        derived_hash = password_hash(password, salt, hash_iterations)
         password_matches = user is not None and hmac.compare_digest(
             derived_hash, base64.b64decode(user["password_hash"])
         )
@@ -359,6 +465,13 @@ def create_app():
                     """,
                     (name_norm, father_norm, failures, level, locked_until),
                 )
+                record_security_event(
+                    db,
+                    "login_locked" if locked_until > now else "login_failed",
+                    user_id=user["id"] if user else None,
+                    name=name,
+                    father=father,
+                )
             if locked_until > now:
                 return jsonify(
                     message="Too many failed attempts.",
@@ -367,6 +480,21 @@ def create_app():
             return jsonify(message="Invalid student name or password."), 401
 
         with connect_db() as db:
+            if hash_iterations < ITERATIONS:
+                salt = secrets.token_bytes(16)
+                db.execute(
+                    """
+                    UPDATE users
+                    SET salt = ?, password_hash = ?, password_iterations = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        base64.b64encode(salt).decode("ascii"),
+                        base64.b64encode(password_hash(password, salt)).decode("ascii"),
+                        ITERATIONS,
+                        user["id"],
+                    ),
+                )
             db.execute(
                 """
                 INSERT INTO login_locks
@@ -391,6 +519,13 @@ def create_app():
                     hashlib.sha256(code.encode("ascii")).hexdigest(),
                     now + OTP_SECONDS,
                 ),
+            )
+            record_security_event(
+                db,
+                "otp_challenge_issued",
+                user_id=user["id"],
+                name=user["name"],
+                father=user["father"],
             )
 
         session.clear()
@@ -419,7 +554,7 @@ def create_app():
         with connect_db() as db:
             challenge = db.execute(
                 """
-                SELECT c.*, u.name, u.father
+                SELECT c.*, u.name, u.father, u.role
                 FROM otp_challenges AS c
                 JOIN users AS u ON u.id = c.user_id
                 WHERE c.id = ?
@@ -431,6 +566,13 @@ def create_app():
                 return jsonify(message="Please log in again.", resetLogin=True), 400
             if challenge["expires_at"] <= now:
                 db.execute("DELETE FROM otp_challenges WHERE id = ?", (challenge_id,))
+                record_security_event(
+                    db,
+                    "otp_expired",
+                    user_id=challenge["user_id"],
+                    name=challenge["name"],
+                    father=challenge["father"],
+                )
                 session.pop("otp_id", None)
                 return jsonify(
                     message="Code expired. Please log in again.", resetLogin=True
@@ -441,6 +583,13 @@ def create_app():
                 tries = challenge["tries"] + 1
                 if tries >= 3:
                     db.execute("DELETE FROM otp_challenges WHERE id = ?", (challenge_id,))
+                    record_security_event(
+                        db,
+                        "otp_locked",
+                        user_id=challenge["user_id"],
+                        name=challenge["name"],
+                        father=challenge["father"],
+                    )
                     session.pop("otp_id", None)
                     return jsonify(
                         message="Too many wrong codes. Please log in again.",
@@ -449,6 +598,13 @@ def create_app():
                 db.execute(
                     "UPDATE otp_challenges SET tries = ? WHERE id = ?",
                     (tries, challenge_id),
+                )
+                record_security_event(
+                    db,
+                    "otp_failed",
+                    user_id=challenge["user_id"],
+                    name=challenge["name"],
+                    father=challenge["father"],
                 )
                 return jsonify(
                     message=f"Incorrect code. {3 - tries} attempt(s) left."
@@ -464,6 +620,13 @@ def create_app():
                 """,
                 (active_id, challenge["user_id"], now, now + SESSION_SECONDS, now),
             )
+            record_security_event(
+                db,
+                "login_succeeded",
+                user_id=challenge["user_id"],
+                name=challenge["name"],
+                father=challenge["father"],
+            )
 
         session.clear()
         session["active_id"] = active_id
@@ -472,6 +635,7 @@ def create_app():
             authenticated=True,
             name=challenge["name"],
             father=challenge["father"],
+            role=challenge["role"],
             signedInAt=now * 1000,
         )
 
@@ -483,8 +647,38 @@ def create_app():
             authenticated=True,
             name=g.user["name"],
             father=g.user["father"],
+            role=g.user["role"],
             signedInAt=g.signed_in_at * 1000,
         )
+
+    @application.get("/api/admin/audit-logs")
+    def audit_logs():
+        if g.user is None:
+            return jsonify(message="Authentication required."), 401
+        if g.user["role"] != "admin":
+            with connect_db() as db:
+                record_security_event(
+                    db, "admin_access_denied", user_id=g.user_id
+                )
+            return jsonify(message="Administrator access required."), 403
+
+        limit = max(1, min(200, request.args.get("limit", 100, type=int)))
+        cutoff = time.time() - AUDIT_RETENTION_SECONDS
+        with connect_db() as db:
+            record_security_event(
+                db, "audit_logs_viewed", user_id=g.user_id
+            )
+            events = db.execute(
+                """
+                SELECT created_at, event, user_id, account_hash, ip_hash
+                FROM security_activity
+                WHERE created_at >= ?
+                ORDER BY created_at DESC, id DESC
+                LIMIT ?
+                """,
+                (cutoff, limit),
+            ).fetchall()
+        return jsonify(events=[dict(event) for event in events], retentionDays=30)
 
     @application.post("/api/activity")
     def activity():
@@ -505,6 +699,7 @@ def create_app():
                     "DELETE FROM active_sessions WHERE id = ?",
                     (g.active_session_id,),
                 )
+                record_security_event(db, "logout", user_id=g.user_id)
         session.clear()
         return jsonify(ok=True)
 

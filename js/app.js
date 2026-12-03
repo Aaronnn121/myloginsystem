@@ -86,6 +86,7 @@ function render(data) {
   const authenticated = data.authenticated === true;
   $('auth').classList.toggle('hide', authenticated);
   $('dash').classList.toggle('hide', !authenticated);
+  $('admin-audit').classList.toggle('hide', !authenticated || data.role !== 'admin');
   if (!authenticated) {
     clearTimeout(idleTimer);
     show('login');
@@ -96,12 +97,45 @@ function render(data) {
   }
 
   $('d-hello').textContent = 'Welcome, ' + data.name;
-  $('d-meta').textContent = 'Son/daughter of ' + data.father + ' • Student';
+  $('d-meta').textContent = 'Son/daughter of ' + data.father + ' • ' +
+    (data.role === 'admin' ? 'Administrator' : 'Student');
   $('d-sess').textContent = 'You signed in at ' +
     new Date(data.signedInAt).toLocaleTimeString() +
     '. You will be signed out automatically after 5 minutes of inactivity.';
   lastActivitySent = Date.now();
   bumpIdleTimer();
+  if (data.role === 'admin') loadAuditLogs();
+}
+
+async function loadAuditLogs() {
+  const status = $('audit-status');
+  status.textContent = 'Loading security events...';
+  try {
+    const result = await api('/api/admin/audit-logs?limit=100');
+    const rows = $('audit-rows');
+    rows.replaceChildren();
+    result.events.forEach(event => {
+      const row = document.createElement('tr');
+      const values = [
+        new Date(event.created_at * 1000).toLocaleString(),
+        event.event,
+        event.user_id === null ? '—' : String(event.user_id),
+        event.account_hash || '—',
+        event.ip_hash || '—'
+      ];
+      values.forEach(value => {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.append(cell);
+      });
+      rows.append(row);
+    });
+    status.textContent = result.events.length
+      ? 'Showing up to 100 events. Logs are retained for ' + result.retentionDays + ' days.'
+      : 'No security events in the retention window.';
+  } catch (error) {
+    status.textContent = error.message;
+  }
 }
 
 function showLock(seconds) {
@@ -254,6 +288,8 @@ $('b-otp').onclick = async () => {
 $('logout').onclick = () => {
   endSession('You have been logged out safely.');
 };
+
+$('b-audit-refresh').onclick = loadAuditLogs;
 
 api('/api/session').then(render).catch(error => {
   $('auth').classList.remove('hide');

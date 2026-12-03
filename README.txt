@@ -26,3 +26,24 @@ database; register new accounts after deployment.
 The hosted app uses PostgreSQL when DATABASE_URL is set and SQLite locally.
 The verification code is displayed on screen for this demo; a real service
 needs an SMS provider and further production security configuration.
+
+ADMIN ROLE AND SECURITY ACTIVITY
+New accounts are always Students; public registration cannot grant Admin.
+To promote the first trusted account, open the Render PostgreSQL database's
+SQL console and identify the account:
+
+    SELECT id, name, father, role FROM users ORDER BY id;
+
+Replace 123 with that account's actual id and run this transaction:
+
+    BEGIN;
+    UPDATE users SET role = 'admin' WHERE id = 123;
+    INSERT INTO security_activity (created_at, event, user_id)
+    VALUES (EXTRACT(EPOCH FROM NOW()), 'admin_role_granted', 123);
+    COMMIT;
+
+Only Admin accounts can view the security activity page and API. Events include
+registration, login/OTP outcomes, lockout, session expiry, logout and denied
+admin access. Passwords and OTP codes are never logged. Account identifiers and
+client IP addresses are stored only as keyed hashes; hashes are derived using
+the app's SMUB_SECRET_KEY. Log entries older than 30 days are removed.

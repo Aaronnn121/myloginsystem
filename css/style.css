@@ -374,6 +374,45 @@ header.top p {
   color: var(--muted);
 }
 
+.audit-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.audit-header button {
+  padding: 8px 12px;
+  color: #fff;
+  cursor: pointer;
+  background: var(--brand);
+  border: 0;
+  border-radius: 8px;
+}
+
+.audit-table-wrap {
+  margin-top: 12px;
+  overflow-x: auto;
+}
+
+.audit-table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: left;
+}
+
+.audit-table-wrap th,
+.audit-table-wrap td {
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.audit-table-wrap th {
+  color: var(--muted);
+}
+
 @media (max-width: 700px) {
   #dash {
     grid-template-columns: 1fr;
